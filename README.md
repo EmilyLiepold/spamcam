@@ -2,13 +2,13 @@
 
 A changing illustration of the view west from Mount Hamilton, looking across the Santa Clara Valley to San Francisco Bay.
 
-[Open the wall display](https://emilyliepold.com/spamcam/) · [Hide the clock](https://emilyliepold.com/spamcam/?clock=0) · [Latest illustration](https://emilyliepold.com/spamcam/latest.jpg)
+[Open the wall display](https://emilyliepold.com/spamcam/) · [Latest 4K illustration](https://emilyliepold.com/spamcam/latest.jpg)
 
 [![Illustrated view of the hills and valley from Mount Hamilton](https://emilyliepold.com/spamcam/latest.jpg)](https://emilyliepold.com/spamcam/)
 
 ## How it works
 
-Every ten minutes, a scheduled job fetches one frame from [HamCam 1](https://mthamilton.ucolick.org/hamcam/hamcam1.html). Python and Pillow draw the scene at 1920 × 1200.
+Every ten minutes, a scheduled job fetches one frame from [HamCam 1](https://mthamilton.ucolick.org/hamcam/hamcam1.html). Python and Pillow draw the landscape at 5184 × 2916 and downsample it to 3840 × 2160 (4K UHD) for smooth edges.
 
 The ridgelines, roads and cottages have fixed shapes. A thumbnail of the current frame sets the daylight, sky color, haze and valley glow. Local brightness patterns guide the contours of the clouds and the shadow across the meadow. Fixed random seeds keep individual trees and brush marks in place.
 
@@ -16,13 +16,13 @@ The estimates can confuse glare, fog and a wet lens. The illustration depends on
 
 ## Display it
 
-Open the wall display in a browser. The clock follows the device’s local time. The page checks a small status file every minute and loads the picture when the source time changes. If the last frame is over 20 minutes old, the display shows its time.
+Open the wall display in a browser. The artwork fills the screen without overlays. It stays anchored at the bottom so the cottages remain in view on wide displays. On screens with a different aspect ratio, the browser crops the sides or the sky. The page checks a small status file every minute and keeps the current picture visible until the next one loads.
 
 To embed just the image on another page, use
 
 ```html
 <img src="https://emilyliepold.com/spamcam/latest.jpg"
-     alt="Illustrated view west from Mount Hamilton" width="1920" height="1200"
+     alt="Illustrated view west from Mount Hamilton" width="3840" height="2160"
      style="width:100%; height:auto">
 ```
 

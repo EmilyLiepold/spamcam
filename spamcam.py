@@ -13,9 +13,15 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageStat, ImageChops, ImageOps
 
 W, H = 2592, 1360
-T = 65  # extra sky above the camera crop
-SIZE = (1920, 1200)
+T = 98  # extend the sky to frame the full landscape at 16:9
+SIZE = (3840, 2160)
+SCALE = 2  # draw at 5184 × 2916 before antialiasing down to UHD
 R = Image.Resampling
+
+
+def scaled(*coords):
+    """Convert landscape coordinates to drawing pixels, leaving camera samples alone."""
+    return tuple(round(v * SCALE) for v in coords)
 
 
 def clamp(n, low=0.0, high=1.0):
@@ -396,7 +402,7 @@ def sky_art(src, p):
             .point(lambda t: 255 * p["fog"] * clamp(t / 200))
         )
         grad.paste(mist, (0, 0, *band.size), alpha)
-    return grad.resize((W, T + 650), R.BICUBIC)
+    return grad.resize(scaled(W, T + 650), R.BICUBIC)
 
 
 def smooth(points, n=1):
@@ -426,7 +432,7 @@ def points(data):
 class Landscape:
     def __init__(self, src):
         self.p = p = read_light(src)
-        self.im = Image.new("RGB", (W, H + T))
+        self.im = Image.new("RGB", scaled(W, H + T))
         self.im.paste(sky_art(src, p), (0, 0))
         self.pen = ImageDraw.Draw(self.im)
         self.r = random.Random(1888)
@@ -454,7 +460,7 @@ class Landscape:
 
     def poly(self, c, a, n=0):
         pts = smooth(points(a), n)
-        self.pen.polygon([(round(x), round(y) + T) for x, y in pts], fill=self.color(c))
+        self.pen.polygon([scaled(x, y + T) for x, y in pts], fill=self.color(c))
 
     def hill(self, c, a, n=1):
         pts = smooth(points(a), n)
@@ -462,14 +468,14 @@ class Landscape:
 
     def line(self, c, a, w=2, n=1):
         self.pen.line(
-            [(round(x), round(y) + T) for x, y in smooth(points(a), n)],
+            [scaled(x, y + T) for x, y in smooth(points(a), n)],
             fill=self.color(c),
-            width=w,
+            width=w * SCALE,
             joint="curve",
         )
 
     def oval(self, c, x, y, rx, ry):
-        self.pen.ellipse((x - rx, y + T - ry, x + rx, y + T + ry), fill=self.color(c))
+        self.pen.ellipse(scaled(x - rx, y + T - ry, x + rx, y + T + ry), fill=self.color(c))
 
     def wash(self, t):
         if t > 0.005:
@@ -477,7 +483,9 @@ class Landscape:
             wash.paste(
                 Image.linear_gradient("L").resize((1, 90)).point(lambda x: x * clamp(t)), (0, 0)
             )
-            self.im.paste(self.far, (0, T + 560, W, H + T), wash.resize((W, H - 560), R.NEAREST))
+            self.im.paste(
+                self.far, scaled(0, T + 560, W, H + T), wash.resize(scaled(W, H - 560), R.NEAREST)
+            )
 
     def distance(self):
         # From left to right: peninsula, salt ponds and the north end of the valley.
@@ -705,7 +713,7 @@ class Landscape:
             return
         depth = self.p["bank_depth"]
         lum = self.src.convert("L")
-        cloud = Image.new("RGBA", (W, 530))
+        cloud = Image.new("RGBA", scaled(W, 530))
         pen = ImageDraw.Draw(cloud)
         rng = random.Random(421)
         ink = mix("505d86", "8fafc5", self.p["sky_light"])
@@ -735,21 +743,21 @@ class Landscape:
                 upper.append((x, y - 525))
             upper = smooth(upper, 2)
             outline = upper + [(x, edge - 525) for x, edge in reversed(lower)]
-            pen.polygon(outline, fill=c)
+            pen.polygon([scaled(x, y) for x, y in outline], fill=c)
             for j in range(2, len(upper), 3):
                 x, y = upper[j]
                 r = rng.uniform(13, 49)
                 if y + 14 > lower[min(j, len(lower) - 1)][1] - 525:
                     continue
-                pen.ellipse((x - r, y - r * 0.38, x + r, y + r * 0.66), fill=c)
+                pen.ellipse(scaled(x - r, y - r * 0.38, x + r, y + r * 0.66), fill=c)
         # Fade where there is no evidence of a bright bank, e.g. the
         # eastern edge, where the top of a ridge can break through the fog.
-        field = lum.crop((0, 65, 324, 132)).resize((W, 530), R.BILINEAR)
+        field = lum.crop((0, 65, 324, 132)).resize(scaled(W, 530), R.BILINEAR)
         alpha = field.point(
             lambda t: round(247 * amount * max(depth, clamp((t - 68 + 15 * depth) / 20)))
         )
         mask = ImageChops.multiply(cloud.getchannel("A"), alpha)
-        self.im.paste(cloud.convert("RGB"), (0, T + 525), mask)
+        self.im.paste(cloud.convert("RGB"), scaled(0, T + 525), mask)
 
     def near(self):
         hill, poly, line = self.hill, self.poly, self.line
@@ -868,15 +876,15 @@ class Landscape:
             return
         patch = self.src.crop((0, 105, 324, 170))
         r, g, b = patch.split()
-        shade = ImageChops.darker(r, b).resize((W, 520), R.BICUBIC)
+        shade = ImageChops.darker(r, b).resize(scaled(W, 520), R.BICUBIC)
         chroma = ImageChops.subtract(b, r, offset=128).point(lambda a: 255 * clamp((a - 113) / 13))
         mask = shade.point(
             lambda t: amount * (249 if t > 113 else 175 if t > 89 else 84 if t > 74 else 0)
         )
         mask = ImageChops.multiply(mask, chroma.resize(mask.size, R.BICUBIC))
-        fade = Image.linear_gradient("L").resize((W, 117))
-        mask.paste(0, (0, 0, W, 117), ImageOps.invert(fade))
-        self.im.paste((223, 232, 244), (0, T + 840), mask)
+        fade = Image.linear_gradient("L").resize(scaled(W, 117))
+        mask.paste(0, scaled(0, 0, W, 117), ImageOps.invert(fade))
+        self.im.paste((223, 232, 244), scaled(0, T + 840), mask)
 
     def meadow_shadow(self):
         # As the summit shadow recedes we can see sun on the meadow and
@@ -889,19 +897,23 @@ class Landscape:
         cutoff = clamp(luma(self.p["hills_rgb"]) * 0.86, 45, 100)
         coverage = clamp(self.light * 2) * (1 - self.fog)
         left, top, right, bottom = [x * 8 for x in region]
-        field = grass.resize((right - left, bottom - top), R.BICUBIC)
+        field = grass.resize(scaled(right - left, bottom - top), R.BICUBIC)
         shade = field.point(
             lambda a: coverage * (244 if a < cutoff else 165 if a < cutoff + 4 else 0)
         )
         self.p["meadow_shadow"] = round(ImageStat.Stat(shade).mean[0] / 244, 3)
         fade = Image.linear_gradient("L")
-        shade.paste(0, (0, 0, shade.width, 44), ImageOps.invert(fade.resize((shade.width, 44))))
         shade.paste(
             0,
-            (0, 0, 94, shade.height),
-            fade.transpose(Image.Transpose.ROTATE_270).resize((94, shade.height)),
+            (0, 0, shade.width, 44 * SCALE),
+            ImageOps.invert(fade.resize((shade.width, 44 * SCALE))),
         )
-        self.im.paste(self.color("0f3035"), (left, T + top, right, T + bottom), shade)
+        shade.paste(
+            0,
+            (0, 0, 94 * SCALE, shade.height),
+            fade.transpose(Image.Transpose.ROTATE_270).resize((94 * SCALE, shade.height)),
+        )
+        self.im.paste(self.color("0f3035"), scaled(left, T + top, right, T + bottom), shade)
 
     def grove(self, x, y, spread, height, count, shadows, lit, lean=0):
         r = self.r.uniform
@@ -1039,12 +1051,16 @@ class Landscape:
             y = j(765, 1320)
             if y < 920 - x * 0.074 or (x < 540 and y > 1095):
                 continue
-            tone = self.im.getpixel((int(x), int(y) + T))
+            tone = self.im.getpixel(scaled(x, y + T))
             a = j(1, 6) * (y / 950) ** 1.8
             c = mix(tone, "ffe8a8" if j(0, 1) < 0.61 else "092c32", j(0.08, 0.36))
             rise = j(-0.05, 0.32) * a
             if luma(tone) >= 53:
-                self.pen.line((x, y + T, x + a, y + T - rise), fill=c, width=1 if y < 976 else 2)
+                self.pen.line(
+                    scaled(x, y + T, x + a, y + T - rise),
+                    fill=c,
+                    width=SCALE * (1 if y < 976 else 2),
+                )
 
     def detail(self):
         # Irregular scrub and windbreaks. Keep the random sequence fixed across frames.
@@ -1139,7 +1155,7 @@ class Landscape:
         self.marine_layer()
         self.pine_patch = None
         if self.fog > 0.05 and self.p["pine_detail"] > 0.05:
-            box = (0, T + 835, 590, T + H)
+            box = scaled(0, T + 835, 590, T + H)
             prior = self.im.crop(box)
         self.pine(46, 1421, 323, 110, "123637", "386147", 0.04)
         self.pine(313, 1430, 382, 128, "163f3b", "395b3b", -0.036)
@@ -1191,7 +1207,7 @@ class Landscape:
             mask = ImageChops.difference(before, after).convert("L")
             amount = self.p["pine_detail"] * self.fog
             mask = mask.point(lambda a: amount * min(196, 6 * a))
-            self.im.paste(after, (0, T + 835), mask)
+            self.im.paste(after, scaled(0, T + 835), mask)
 
     def reflected_glow(self):
         """Warm and cool light pools according to bright patches in the valley."""
@@ -1211,8 +1227,10 @@ class Landscape:
         red, _, blue = band.split()
         hue = ImageChops.subtract(red, blue, offset=122).point(lambda a: 128 + (a - 125) * 3.8)
         ink = ImageOps.colorize(hue, "#587ea6", "#ffae54")
-        shape = (W, 336)
-        self.im.paste(ink.resize(shape, R.BICUBIC), (0, T + 464), mask.resize(shape, R.BICUBIC))
+        shape = scaled(W, 336)
+        self.im.paste(
+            ink.resize(shape, R.BICUBIC), scaled(0, T + 464), mask.resize(shape, R.BICUBIC)
+        )
 
     def finish(self):
         # Feed area light and shadow back onto the cut-paper forms, preserving
@@ -1227,7 +1245,9 @@ class Landscape:
         fade = Image.linear_gradient("L").resize((324, 30))
         light.paste(0, (0, 75, 324, 105), ImageOps.invert(fade))
         self.im.paste(
-            mix("193348", "f7bf5a", self.light), (0, T, W, H + T), light.resize((W, H), R.BILINEAR)
+            mix("193348", "f7bf5a", self.light),
+            scaled(0, T, W, H + T),
+            light.resize(scaled(W, H), R.BILINEAR),
         )
         self.reflected_glow()
         # Muted highlights and warm points over the valley after dark.
@@ -1243,8 +1263,8 @@ class Landscape:
             gp.ellipse((-55, 14, 192, 24), fill=int(89 * self.p["valley_glow"]))
             self.im.paste(
                 (228, 134, 86),
-                (0, T + 535, W, T + 903),
-                glow.filter(ImageFilter.GaussianBlur(6)).resize((W, 368)),
+                scaled(0, T + 535, W, T + 903),
+                glow.filter(ImageFilter.GaussianBlur(6)).resize(scaled(W, 368)),
             )
             for i in range(2140):
                 x = rng.randrange(0, 1600)
@@ -1261,11 +1281,13 @@ class Landscape:
                 length = rng.randrange(1, 6)
                 if twinkle > 0.08 and val > max(18, dim * 0.66, threshold):
                     self.pen.line(
-                        (x, y + T, x + length, y + T),
+                        scaled(x, y + T, x + length, y + T),
                         fill=mix(
-                            self.im.getpixel((x, y + T)), ink, twinkle * clamp((1600 - x) / 425)
+                            self.im.getpixel(scaled(x, y + T)),
+                            ink,
+                            twinkle * clamp((1600 - x) / 425),
                         ),
-                        width=width,
+                        width=width * SCALE,
                     )
         self.mist()
         im = self.im.resize(SIZE, R.LANCZOS)

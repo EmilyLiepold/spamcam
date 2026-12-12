@@ -93,7 +93,7 @@ class SpamCamTest(unittest.TestCase):
         self.assertEqual(self.status["updated_at"], refresh.utc(NOW + 300))
         self.assertNotEqual(self.image.read_bytes(), original)
         with Image.open(self.image) as result:
-            self.assertEqual(result.size, (1920, 1200))
+            self.assertEqual(result.size, (3840, 2160))
             self.assertEqual(result.format, "JPEG")
             self.assertNotIn("parameters", result.info)
             result.verify()
