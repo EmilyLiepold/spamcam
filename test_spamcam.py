@@ -1,0 +1,138 @@
+"""Offline checks of the procedural renderer and the public image refresh cycle."""
+
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from email.message import Message
+from email.utils import formatdate
+from io import BytesIO, StringIO
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from PIL import Image
+
+import refresh
+import spamcam
+
+NOW = 1800000000
+
+
+def frame(stamp=NOW, sky="#78b7da"):
+    camera = Image.new("RGB", (648, 380), sky)
+    camera.paste("#776440", (0, 155, 648, 380))
+    response = BytesIO()
+    camera.save(response, "JPEG")
+    response.seek(0)
+    response.status = 200
+    response.headers = Message()
+    response.headers["Content-Type"] = "image/jpeg"
+    response.headers["Last-Modified"] = formatdate(stamp, usegmt=True)
+    return response
+
+
+class SpamCamTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.image = self.folder / "latest.jpg"
+
+    def update(self, reply, state, now=NOW):
+        with patch.object(refresh, "urlopen", side_effect=[reply]) as request, patch.object(
+            refresh.time, "time", return_value=now
+        ), redirect_stderr(StringIO()):
+            self.assertEqual(refresh.refresh(self.folder), state == "fresh")
+        self.status = json.loads((self.folder / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(self.status), {"state", "checked_at", "updated_at"})
+        self.assertEqual(self.status["state"], state)
+        self.assertEqual(self.status["checked_at"], refresh.utc(now))
+        return request.call_args.args[0]
+
+    def test_first_run_rejects_stale_frame(self):
+        with patch.object(sys, "argv", ["refresh.py", "--out", str(self.folder)]), patch.object(
+            refresh, "urlopen", return_value=frame(NOW - refresh.MAX_AGE - 1)
+        ), patch.object(refresh.time, "time", return_value=NOW), redirect_stderr(StringIO()):
+            self.assertEqual(refresh.main(), 1)
+        self.assertFalse(self.image.exists())
+        status = json.loads((self.folder / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["state"], "error")
+        self.assertIsNone(status["updated_at"])
+
+    def test_conditional_refresh_and_staleness(self):
+        request = self.update(frame(), "fresh")
+        self.assertIsNone(request.get_header("If-modified-since"))
+        self.assertEqual(self.status["updated_at"], refresh.utc(NOW))
+        self.assertEqual({p.name for p in self.folder.iterdir()}, {"latest.jpg", "status.json"})
+        original = self.image.read_bytes()
+        for age, state in [(300, "fresh"), (1500, "stale")]:
+            unchanged = HTTPError(refresh.URL, 304, "Not Modified", {}, None)
+            request = self.update(unchanged, state, now=NOW + age)
+            self.assertEqual(request.get_header("If-modified-since"), formatdate(NOW, usegmt=True))
+            self.assertEqual(self.status["updated_at"], refresh.utc(NOW))
+            self.assertEqual(self.image.read_bytes(), original)
+
+    def test_bad_frames_preserve_last_good_image_then_recover(self):
+        self.update(frame(), "fresh")
+        original = self.image.read_bytes()
+        truncated = frame()
+        truncated.truncate(65)
+        html = frame()
+        html.headers.replace_header("Content-Type", "text/html")
+        missing_date = frame()
+        del missing_date.headers["Last-Modified"]
+        failures = [TimeoutError(), frame(NOW - 300), frame(NOW + 600), truncated, html, missing_date]
+        for failure in failures:
+            with self.subTest(failure=failure):
+                self.update(failure, "error")
+                self.assertEqual(self.status["updated_at"], refresh.utc(NOW))
+                self.assertEqual(self.image.read_bytes(), original)
+        self.update(frame(NOW + 300, "#080b12"), "fresh", now=NOW + 300)
+        self.assertEqual(self.status["updated_at"], refresh.utc(NOW + 300))
+        self.assertNotEqual(self.image.read_bytes(), original)
+        with Image.open(self.image) as result:
+            self.assertEqual(result.size, (1920, 1200))
+            self.assertEqual(result.format, "JPEG")
+            self.assertNotIn("parameters", result.info)
+            result.verify()
+
+    def test_wrong_camera_shape(self):
+        with self.assertRaises(ValueError):
+            spamcam.render(Image.new("RGB", (480, 480)))
+
+    def test_repeatability_and_meadow(self):
+        im = Image.new("RGB", (648, 380), "#698098")
+        # A frame is sufficient. Rendering must work without a calibration file.
+        with patch.object(Path, "read_text", side_effect=AssertionError("Unexpected file read")):
+            a = spamcam.render(im)
+        b = spamcam.render(im)
+        self.assertEqual(a.tobytes(), b.tobytes())
+        im.paste("#121322", (240, 290, 648, 340))
+        c = spamcam.render(im)
+        self.assertGreater(
+            c.info["parameters"]["meadow_shadow"], a.info["parameters"]["meadow_shadow"]
+        )
+
+    def test_sky_changes_with_new_frame(self):
+        with Image.open(frame()) as day, Image.open(frame(sky="#080b12")) as night:
+            before = spamcam.read_light(day)
+            after = spamcam.read_light(night)
+        self.assertLess(after["sky_light"], before["sky_light"])
+        self.assertEqual(after["daylight"], before["daylight"])
+
+    def test_city_glow_leaves_dark_hills_dark(self):
+        camera = Image.new("RGB", (259, 152), "#0a0a0a")
+        camera.paste("#74839a", (0, 0, 259, 60))
+        before = spamcam.read_light(camera)
+        camera.paste("#fff8e3", (10, 63, 105, 74))
+        after = spamcam.read_light(camera)
+        self.assertGreater(after["valley_glow"], before["valley_glow"])
+        self.assertLess(after["sky_light"], before["sky_light"])
+        self.assertEqual(after["daylight"], before["daylight"])
+        self.assertLess(after["daylight"], 0.1)
+
+
+if __name__ == "__main__":
+    unittest.main()

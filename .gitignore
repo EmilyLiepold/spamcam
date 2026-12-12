@@ -1,0 +1,20 @@
+# Local runtime
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+_site/
+.env
+
+# Photos, drawings and local measurements stay out of the repository
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.png
+*.webp
+*.json
+*.csv
+*.zip
+calibration/
+review/
+public/*
+!public/index.html

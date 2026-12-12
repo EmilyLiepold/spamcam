@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#172e43">
+<title>spamcam · West from Mount Hamilton</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; overflow: hidden; color: #fff8e3; background: #172e43; font: 500 1.55vmin/1.3 system-ui, sans-serif }
+  img, body::after { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover }
+  body::after { content: ""; background: linear-gradient(#05223e69, #05223e33 16%, transparent 36%) }
+  header { position: fixed; inset: 6.3vmin 7vmin auto; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; text-shadow: 0 .1em .8em #08203055 }
+  time { display: block; font: 400 16vmin/.88 Georgia, 'Times New Roman', serif; letter-spacing: -.055em; margin-left: -.035em }
+  #date { padding: 2.7vmin 0 0 .55vmin; font-size: 2.3vmin; letter-spacing: .045em }
+  aside { text-align: right; margin: .6vmin 0 0 auto }
+  h1 { margin: 0; font: italic 400 3.9vmin/1.2 Georgia, 'Times New Roman', serif }
+  .credit { margin-top: .65vmin; font-size: 1.4vmin; text-transform: uppercase; letter-spacing: .165em }
+  a { color: inherit; text-decoration: none }
+  a:hover, a:focus-visible { text-decoration: underline }
+  footer { position: fixed; z-index: 1; left: 4vmin; bottom: 3vmin; font-size: max(10px, 1.4vmin); letter-spacing: .05em; text-shadow: 0 1px 4px #07151f, 0 1px 12px #07151f }
+  #status { margin-top: 1.3vmin; letter-spacing: .035em; font-weight: 400 }
+  @media (orientation: portrait) {
+    header { inset: 7vmin 6vmin auto; flex-direction: column }
+    aside { margin: 4vmin 0 0 .55vmin; text-align: left }
+    .credit, #status { font-size: 2vmin }
+  }
+</style>
+</head>
+<body>
+<img id="art" alt="Looking west over the hills from Lick Observatory">
+<header>
+  <div id="clock"><time></time><div id="date"></div></div>
+  <aside>
+    <h1>Mount Hamilton</h1>
+    <div class="credit"><a href="https://mthamilton.ucolick.org/hamcam/hamcam1.html">Lick Observatory &nbsp;·&nbsp; HamCam 1</a></div>
+    <div id="status" role="status"></div>
+  </aside>
+</header>
+<footer>
+  <a href="https://github.com/EmilyLiepold/spamcam">spamcam</a> &nbsp;·&nbsp;
+  Camera <a href="https://publications.ucolick.org/photo/permissions.html">© UC Regents/Lick Observatory</a>
+</footer>
+<script>
+  const select = s => document.querySelector(s);
+  const label = select('#status');
+  const localFile = location.protocol === 'file:';
+  const hm = new Intl.DateTimeFormat('en-US', {hour:'numeric',minute:'2-digit'});
+  const calendar = new Intl.DateTimeFormat('en-US', {weekday:'long',month:'long',day:'numeric'});
+  const stamp = new Intl.DateTimeFormat('en-US', {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  const art = select('#art');
+  select('#clock').hidden = new URLSearchParams(location.search).get('clock') === '0';
+  function tick() {
+    const now = new Date();
+    select('time').dateTime = now.toISOString();
+    select('time').textContent = hm.format(now).replace(/\s*[AP]M$/i,'');
+    select('#date').textContent = calendar.format(now);
+    setTimeout(tick, 60200 - Date.now() % 60000);
+  }
+  tick();
+
+  let version = '', last = null, busy = false;
+  function oldView() {
+    label.textContent = last ? 'Last view · ' + stamp.format(last) : 'Saved view';
+  }
+
+  // Only the local status file is polled. The artwork is replaced after it loads.
+  async function update() {
+    if (busy || document.hidden) return;
+    busy = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch('status.json?t=' + Date.now(), {cache:'no-store', signal:controller.signal});
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      const date = Date.parse(data.updated_at);
+      if (!Number.isFinite(date)) throw Error();
+      const key = String(date);
+      if (version !== key) {
+        const img = new Image();
+        await new Promise((resolve,reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          controller.signal.addEventListener('abort', reject, {once:true});
+          img.src = 'latest.jpg?v=' + encodeURIComponent(key);
+        });
+        art.src = img.src;
+        version = key;
+        last = date;
+      }
+      if (data.state !== 'fresh' || Date.now() - date > 1200000) oldView();
+      else label.textContent = '';
+    } catch {
+      if (!version && !art.naturalWidth) art.src = 'latest.jpg';
+      oldView();
+    } finally {
+      clearTimeout(timer);
+      busy = false;
+    }
+  }
+
+  art.onerror = () => { label.textContent = 'Waiting for a view'; version = ''; };
+  if (localFile) {
+    art.src = 'latest.jpg';
+    oldView();
+  } else {
+    update();
+    setInterval(update, 60000);
+    document.addEventListener('visibilitychange', update);
+  }
+</script>
+</body>
+</html>
