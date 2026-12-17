@@ -75,6 +75,13 @@ def fetch(image_path, previous):
             if stamp == previous:
                 return previous
             art = render(source)
+            if os.environ.get("REVIEW_START"):
+                try:
+                    from review_capture import capture
+                    capture(data, source, art, stamp)
+                except Exception:
+                    # Diagnostic failure cannot invalidate the illustration.
+                    print("Optional review sample skipped.", file=sys.stderr)
     publish(image_path, lambda out: art.save(out, "JPEG", quality=89, subsampling=0))
     return stamp
 

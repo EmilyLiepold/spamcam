@@ -31,7 +31,20 @@ jobs:
       - name: Check the renderer and refresh logic
         if: github.event_name != 'schedule'
         run: python -m unittest -v
+      - name: Prepare optional encryption during the trial
+        if: github.event_name == 'schedule' && vars.SPAMCAM_REVIEW_START != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env: &review
+          REVIEW_START: ${{ vars.SPAMCAM_REVIEW_START }}
+          REVIEW_RECIPIENT: ${{ vars.SPAMCAM_REVIEW_RECIPIENT }}
+        run: |
+          if python -c 'import os,time,review_capture as r; exit(0 if r.active(os.environ,time.time()) else 1)' && ! command -v age; then
+            timeout 35s bash -ec 'sudo apt-get update -qq && sudo apt-get install -y age'
+          fi
       - name: Draw one fresh frame
+        id: draw_frame
+        env: *review
         run: python refresh.py
       - name: Stage only the viewer, illustration and timestamps
         run: |
@@ -41,6 +54,17 @@ jobs:
         with:
           path: _site
           retention-days: 1
+      - name: Upload optional encrypted sample
+        if: github.event_name == 'schedule' && steps.draw_frame.outputs.sample == 'sealed'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: review-sample
+          path: ${{ runner.temp }}/spamcam-sample/sample.age
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
 
   publish:
     needs: draw

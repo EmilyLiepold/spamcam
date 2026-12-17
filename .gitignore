@@ -18,3 +18,9 @@ calibration/
 review/
 public/*
 !public/index.html
+
+# Private review material
+*.age
+*.key
+*.pem
+*.tar.gz
