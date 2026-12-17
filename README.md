@@ -52,7 +52,7 @@ To render a saved HamCam 1 frame and print the drawing parameters locally, or to
 
 The [workflow](.github/workflows/pages.yml) deploys to this repository’s own GitHub Pages site on pushes to `main`, on manual runs and at minutes 03, 13, 23, 33, 43 and 53 of each hour. Choose **GitHub Actions** as the Pages source. Forks skip deployment by default.
 
-The job stages exactly three files. `index.html` is the viewer, `latest.jpg` is the drawing and `status.json` contains only the status and UTC timestamps. The source time comes from the camera server’s `Last-Modified` header. The camera JPEG stays in memory. Refreshes create no Git commits. A failed refresh stops before deployment so the last successful site stays up.
+The job stages exactly three files. `index.html` is the viewer, `latest.jpg` is the drawing and `status.json` contains only the status and UTC timestamps. The source time comes from the camera server’s `Last-Modified` header. The camera JPEG stays in memory. Refreshes create no Git commits. For timeouts, broken connections and selected temporary HTTP errors, the refresh retries at most twice, waiting 2 seconds and then 4 seconds. Rate limits and responses with a Retry-After header wait for the next scheduled refresh. A failed refresh stops before deployment so the last successful site stays up.
 
 GitHub may [delay or skip scheduled runs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) and disables schedules after 60 days without activity in a public repository.
 

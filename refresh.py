@@ -8,9 +8,10 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from email.utils import formatdate, parsedate_to_datetime
+from http.client import IncompleteRead
 from io import BytesIO
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from PIL import Image
@@ -20,6 +21,7 @@ from spamcam import render
 URL = "https://mthamilton.ucolick.org/hamcam/Cam1.ts.JPG"
 MAX_AGE = 20 * 60
 MAX_BYTES = 8 * 1024 * 1024
+RETRY_DELAYS = (2, 4)
 
 
 def utc(seconds):
@@ -39,20 +41,8 @@ def publish(path, write):
             name.unlink(missing_ok=True)
 
 
-def fetch(image_path, previous):
-    """Publish a valid new illustration and return its source modification time."""
-    headers = {"User-Agent": "SpamCam/1.0", "Accept": "image/jpeg"}
-    if previous is not None:
-        headers["If-Modified-Since"] = formatdate(previous, usegmt=True)
-    try:
-        response = urlopen(Request(URL, headers=headers), timeout=15)
-    except HTTPError as exc:
-        exc.close()
-        if exc.code == 304 and previous is not None:
-            return previous
-        raise
-
-    with response:
+def download_once(headers, previous):
+    with urlopen(Request(URL, headers=headers), timeout=15) as response:
         if response.status != 200 or response.headers.get_content_type() != "image/jpeg":
             raise ValueError("Camera did not return a JPEG")
         modified = parsedate_to_datetime(response.headers.get("Last-Modified", ""))
@@ -68,20 +58,54 @@ def fetch(image_path, previous):
         data = response.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES or not data.endswith(b"\xff\xd9"):
             raise ValueError("Oversized or incomplete JPEG")
-        with Image.open(BytesIO(data), formats=["JPEG"]) as source:
-            if source.width * source.height > 16_000_000:
-                raise ValueError("Unexpectedly large camera frame")
-            source.load()
-            if stamp == previous:
-                return previous
-            art = render(source)
-            if os.environ.get("REVIEW_START"):
-                try:
-                    from review_capture import capture
-                    capture(data, source, art, stamp)
-                except Exception:
-                    # Diagnostic failure cannot invalidate the illustration.
-                    print("Optional review sample skipped.", file=sys.stderr)
+        return data, stamp
+
+
+def transient(exc):
+    if isinstance(exc, HTTPError):
+        # Leave rate limits and server-directed delays to the next scheduled run.
+        return exc.code in (408, 500, 502, 503, 504) and (
+            not exc.headers or "Retry-After" not in exc.headers
+        )
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    return isinstance(cause, (TimeoutError, ConnectionError, IncompleteRead))
+
+
+def fetch(image_path, previous):
+    """Publish a valid new illustration and return its source modification time."""
+    headers = {"User-Agent": "SpamCam/1.0", "Accept": "image/jpeg"}
+    if previous is not None:
+        headers["If-Modified-Since"] = formatdate(previous, usegmt=True)
+    # Only repeat network I/O. Render, sample and publish at most once.
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            data, stamp = download_once(headers, previous)
+            break
+        except (URLError, TimeoutError, ConnectionError, IncompleteRead) as exc:
+            if isinstance(exc, HTTPError):
+                exc.close()
+                if exc.code == 304 and previous is not None:
+                    return previous
+            if attempt == len(RETRY_DELAYS) or not transient(exc):
+                raise
+            delay = RETRY_DELAYS[attempt]
+            print(f"HamCam 1: {exc}. Retrying in {delay}s.", file=sys.stderr)
+            time.sleep(delay)
+
+    with Image.open(BytesIO(data), formats=["JPEG"]) as source:
+        if source.width * source.height > 16_000_000:
+            raise ValueError("Unexpectedly large camera frame")
+        source.load()
+        if stamp == previous:
+            return previous
+        art = render(source)
+        if os.environ.get("REVIEW_START"):
+            try:
+                from review_capture import capture
+                capture(data, source, art, stamp)
+            except Exception:
+                # Diagnostic failure cannot invalidate the illustration.
+                print("Optional review sample skipped.", file=sys.stderr)
     publish(image_path, lambda out: art.save(out, "JPEG", quality=89, subsampling=0))
     return stamp
 
