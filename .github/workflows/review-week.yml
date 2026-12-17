@@ -1,0 +1,49 @@
+name: Bundle encrypted review samples
+
+on:
+  schedule:
+    - cron: '37 13 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [review/weekly-bundles]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  bundle:
+    if: >-
+      github.repository == 'EmilyLiepold/spamcam' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/review/weekly-bundles') ||
+      (github.ref == 'refs/heads/main' && vars.SPAMCAM_REVIEW_START != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - run: python -m unittest -v test_review_week
+      - name: Check the download path with an available synthetic artifact
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python review_week.py --check-synthetic
+      - name: Gather the completed trial week
+        id: collect
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_START: ${{ vars.SPAMCAM_REVIEW_START }}
+        run: python review_week.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref == 'refs/heads/main' && steps.collect.outputs.ready == 'yes'
+        with:
+          name: review-week
+          path: ${{ runner.temp }}/review-week/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
