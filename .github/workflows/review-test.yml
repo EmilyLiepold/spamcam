@@ -1,0 +1,33 @@
+name: Synthetic review delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: [review/weekly-pilot]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'EmilyLiepold/spamcam' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/review/weekly-pilot')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - run: 'python -m pip install --only-binary=:all: -r requirements.txt'
+      - run: sudo apt-get update -qq && sudo apt-get install -y age
+      - run: python -m unittest -v
+      - run: python review_capture.py
+        env:
+          # Public encryption recipient for the synthetic test only.
+          REVIEW_RECIPIENT: age1yvzhktl3hg0cdwhjt23newj67vt6hpxsrmhar622w4wznwt4r58sshacd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: review-test
+          path: ${{ runner.temp }}/spamcam-sample/sample.age
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
