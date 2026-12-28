@@ -118,6 +118,7 @@ class SpamCamTest(unittest.TestCase):
         self.assertEqual(request.call_count, 3)
         self.assertEqual(sleep.call_args_list, [call(2), call(4)])
         render.assert_called_once()
+        self.assertEqual(render.call_args.kwargs, {"stamp": NOW})
         capture.assert_called_once()
         self.assertTrue(self.image.is_file())
 
