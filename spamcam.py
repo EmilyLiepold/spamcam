@@ -48,11 +48,16 @@ def luma(c):
     return (c[0] * 3 + c[1] * 6 + c[2]) / 10
 
 
-def read_light(source):
+def read_light(source, *, stamp=None):
     # Sample 10px cells, well clear of the yellow timestamp and edge vignette.
     small = source.resize((259, 152), R.BOX)
 
-    return refine_light(base_light(small), small)
+    p = refine_light(base_light(small), small)
+    if stamp is not None:
+        from sky_context import apply_light, geometry
+
+        p = apply_light(p, geometry(stamp))
+    return p
 
 
 def base_light(small):
@@ -324,9 +329,15 @@ def sky_art(src, p):
         t = y / (band.height - 1)
         nocturne = mix("08152f", mix("634863", "e67b55", warm), t**3.4)
         c = mix(nocturne, ramp(stops, t), light)
+        if p.get("sunset_light"):
+            c = mix(c, "496995", 0.45 * p["sunset_light"] * (1 - t))
         pen.line((0, y, band.width, y), fill=c)
     blend = clamp(0.42 - 0.26 * blue + 0.07 * warm) * (0.12 + 0.88 * light)
     grad = Image.blend(grad, base, blend)
+    # Cool diffuse moonlight, without inventing a disc or a city halo.
+    if p.get("moonlight"):
+        tint = mix("9bb4db", p["sky_rgb"], 0.65)
+        grad = Image.blend(grad, Image.new("RGB", grad.size, tint), 0.045 * p["moonlight"])
     # Retain the sky's uneven light, especially in stormy or moonlit skies.
     gray = base.convert("L")
     detail = p["sky_variation"]
@@ -340,7 +351,8 @@ def sky_art(src, p):
         )
         grad = Image.blend(grad, tint, strength)
     # Warm the sunlit end of a glowing horizon.
-    lit = base.convert("L").point(lambda t: 195 * clamp((t - 147) / 75) * warm)
+    horizon = clamp(warm + 0.35 * p.get("sunset_light", 0))
+    lit = base.convert("L").point(lambda t: 195 * clamp((t - 147) / 75) * horizon)
     grad.paste((255, 191, 88), (0, 0, *band.size), lit)
 
     # Clouds are drawn with a few contour levels. A vertical ramp suppresses
@@ -449,8 +461,8 @@ def points(data):
 
 
 class Landscape:
-    def __init__(self, src):
-        self.p = p = read_light(src)
+    def __init__(self, src, *, stamp=None):
+        self.p = p = read_light(src, stamp=stamp)
         self.im = Image.new("RGB", scaled(W, H + T))
         self.im.paste(sky_art(src, p), (0, 0))
         self.pen = ImageDraw.Draw(self.im)
@@ -474,6 +486,8 @@ class Landscape:
             gray = mix("233b48", "dad9cb", f)
             cool = mix(dusk, gray, 0.22 * (1 - self.p["sunlit_contrast"]))
             night = mix("061124", mix("393f68", "603c64", self.p["warmth"]), f**1.6)
+            if self.p.get("moonlight"):
+                night = mix(night, "839fc4", 0.05 * self.p["moonlight"])
             self.cache[c] = mix(night, cool, self.light**1.25)
         return self.cache[c]
 
@@ -1290,6 +1304,11 @@ class Landscape:
             twinkle = clamp((0.33 - self.light) / 0.28) * max(
                 self.p["valley_glow"] * 0.95, clamp((dim - 42) / 72)
             )
+            # A bright Moon can raise the camera's apparent daylight. Use
+            # observed valley brightness after dark to retain individual lights
+            # without increasing the diffuse halo.
+            points = self.p.get("darkness", 0) * clamp((dim - 70) / 110)
+            twinkle = max(twinkle, points)
             glow = Image.new("L", (324, 46))
             gp = ImageDraw.Draw(glow)
             gp.ellipse((-55, 14, 192, 24), fill=int(89 * self.p["valley_glow"]))
@@ -1309,6 +1328,7 @@ class Landscape:
                 val = lum.getpixel((x // 8, y // 8))
                 threshold = rng.uniform(15, 205)
                 ink = mix("ee9557", "ffdf9c", rng.random())
+                ink = mix(ink, "fffbec", 0.6 * points)
                 width = rng.choice([1, 2, 3])
                 length = rng.randrange(1, 6)
                 if twinkle > 0.08 and val > max(18, dim * 0.66, threshold):
@@ -1335,13 +1355,13 @@ class Landscape:
         return im
 
 
-def render(source):
+def render(source, *, stamp=None):
     """Return an RGB PIL image, with the estimated parameters in image.info."""
     if abs(source.width / source.height - W / 1520) > 0.035:
         raise ValueError("Unexpected HamCam 1 aspect ratio; check the camera framing.")
     if source.mode != "RGB":
         source = source.convert("RGB")
-    canvas = Landscape(source)
+    canvas = Landscape(source, stamp=stamp)
     canvas.distance()
     canvas.middle()
     canvas.foothills()
@@ -1353,13 +1373,16 @@ def render(source):
 
 
 if __name__ == "__main__":
+    from sky_context import capture_time
+
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--captured-at", type=capture_time, help="ISO 8601 source time with Z or offset")
     ap.add_argument("source", type=Path, help="Local west-facing Cam1.ts.JPG")
     ap.add_argument("output", type=Path, help="New .png or .jpg")
     args = ap.parse_args()
     if args.output.resolve() == args.source.resolve():
         ap.error("Choose a separate output file.")
     with Image.open(args.source) as frame:
-        picture = render(frame)
+        picture = render(frame, stamp=args.captured_at)
     picture.save(args.output, quality=94, subsampling=0)
     print(json.dumps(picture.info.get("parameters", {}), indent=2))

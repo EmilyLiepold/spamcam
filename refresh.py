@@ -98,7 +98,7 @@ def fetch(image_path, previous):
         source.load()
         if stamp == previous:
             return previous
-        art = render(source)
+        art = render(source, stamp=stamp)
         if os.environ.get("REVIEW_START"):
             try:
                 from review_capture import capture

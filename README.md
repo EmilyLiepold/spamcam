@@ -12,6 +12,10 @@ Every ten minutes, a scheduled job fetches one frame from [HamCam 1](https://mth
 
 The ridgelines, roads and cottages have fixed shapes. A thumbnail of the current frame sets the daylight, sky color, haze and valley glow. Local brightness patterns guide the contours of the clouds and the shadow across the meadow. Fixed random seeds keep individual trees and brush marks in place.
 
+The renderer uses the source timestamp and [PyEphem](https://rhodesmill.org/pyephem/quick) to calculate the Sun and Moon offline. It uses the [Shane dome coordinates](https://www.ucolick.org/~plynam/SHANEAO/DOCS/LCH_2_LGS_Registration_Form_V8--UCOLick_2025-01-13.pdf#page=18) as an approximation for the summit. Angles use degrees above the geometric horizon and azimuth clockwise from north. Sine and cosine pairs describe local solar time, lunar elongation and the Sun’s annual ecliptic longitude.
+
+A low western Sun concentrates existing warmth near the horizon. A bright Moon above the horizon can add a cool wash to visible terrain. After dark, measured valley brightness guides individual city lights independently of the diffuse glow. The seasonal grass tint is a small artistic adjustment toward green in spring and gold in autumn. The camera still sets the weather. The annual tint has not been calibrated across seasons.
+
 The estimates can confuse glare, fog and a wet lens. The illustration depends on the camera staying in its current position. It uses no stored photographs or calibration dataset.
 
 ## Display it
@@ -30,7 +34,7 @@ A plain image refreshes on page load. For an always-on screen, use the wall disp
 
 ## Run locally
 
-Use Python 3.13 and the one dependency in [requirements.txt](requirements.txt). From the project directory, run
+Use Python 3.13 and the pinned dependencies in [requirements.txt](requirements.txt). From the project directory, run
 
 ```sh
 python3 -m venv .venv
@@ -47,6 +51,14 @@ To render a saved HamCam 1 frame and print the drawing parameters locally, or to
 .venv/bin/python spamcam.py Cam1.ts.JPG illustration.jpg
 .venv/bin/python -m unittest -v
 ```
+
+For an offline frame with a known source time, supply an ISO 8601 timestamp with a UTC offset. For example, for a frame taken at 6 p.m. Pacific standard time, run
+
+```sh
+.venv/bin/python spamcam.py Cam1.ts.JPG timed.jpg --captured-at 2026-01-15T18:00:00-08:00
+```
+
+Omitting the timestamp preserves the image-only rendering. The renderer never substitutes the computer clock or the file modification time for the observation time.
 
 ## Publishing
 
