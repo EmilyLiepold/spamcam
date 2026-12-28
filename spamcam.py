@@ -264,7 +264,26 @@ def refine_light(p, small):
     p["haze"] = max(p["haze"], obscured)
     p["snow_area"] = snow_area
     p["sky_variation"] = clamp((sky_variation - 9) / 28)
-    return {k: round(v, 4) if isinstance(v, float) else v for k, v in p.items()}
+    p = {k: round(v, 4) if isinstance(v, float) else v for k, v in p.items()}
+    p["local_fog"] = p["fog"]
+    p["fog"] = ridge_fog(p, valley_edges, detail((38, 75, 212, 101)), meadow)
+    return p
+
+
+def ridge_fog(p, valley, middle, meadow):
+    """A sharp meadow can remain visible below featureless distant hills."""
+    flat = clamp((1.6 - max(valley, middle)) / 0.9)
+    depth = clamp((meadow - middle - 0.2) / 0.75)
+    light = clamp((p["daylight"] - 0.35) / 0.30)
+    strength = flat * depth * light * (1 - p["cloud_bank"]) * (1 - p["valley_glow"])
+    return max(p["local_fog"], round(0.83 * strength, 4))
+
+
+def foreground_weight(row, height):
+    """Ease from ridge to local visibility over the near slope in camera coordinates."""
+    y = ((row + 0.5) / height * (H + T) - T) / 10
+    t = clamp((y - 94) / 38)
+    return round(255 * t * t * (3 - 2 * t))
 
 
 def sky_art(src, p):
@@ -394,12 +413,12 @@ def sky_art(src, p):
                 (cx - radius, cy - 0.87 * radius, cx + radius, cy + 0.87 * radius),
                 fill=(255, 251, 212),
             )
-    if p["fog"] > 0.02:
+    if p["local_fog"] > 0.02:
         mist = mix("403953", mix("c6d6d1", "ffd4ab", p["warmth"]), p["daylight"])
         alpha = (
             Image.linear_gradient("L")
             .resize(band.size)
-            .point(lambda t: 255 * p["fog"] * clamp(t / 200))
+            .point(lambda t: 255 * p["local_fog"] * clamp(t / 200))
         )
         grad.paste(mist, (0, 0, *band.size), alpha)
     return grad.resize(scaled(W, T + 650), R.BICUBIC)
@@ -437,7 +456,7 @@ class Landscape:
         self.pen = ImageDraw.Draw(self.im)
         self.r = random.Random(1888)
         self.light = p["daylight"]
-        self.fog = p["fog"]
+        self.fog = p["local_fog"]
         self.far = mix("403953", mix("c6d6d1", "ffd4ab", p["warmth"]), self.light)
         self.grass = mix(mix("f4a639", "99b24f", p["greenery"]), "d9dfeb", 0.47 * p["snow_tone"])
         self.gleam = mix(mix("ffdf83", "d6d57c", p["greenery"]), "fff5e9", p["snow_tone"])
@@ -1167,7 +1186,20 @@ class Landscape:
 
     def mist(self):
         """Reduce distant terrain to a few washes if it vanishes in the source."""
-        if self.fog < 0.03:
+        distant = self.p["fog"]
+        if distant <= self.fog:
+            self.apply_mist(self.im, self.fog)
+            return
+        near = self.im.copy()
+        self.apply_mist(near, self.fog)
+        self.apply_mist(self.im, distant)
+        height = self.im.height
+        mask = Image.new("L", (1, height))
+        mask.putdata([foreground_weight(i, height) for i in range(height)])
+        self.im.paste(near, (0, 0), mask.resize(self.im.size, R.NEAREST))
+
+    def apply_mist(self, canvas, strength):
+        if strength < 0.03:
             return
         # The ridgeline may be gone while a dark pine is still sharp.
         # Use the broad field of light above the roof to shape the mist.
@@ -1192,22 +1224,22 @@ class Landscape:
         opacity = Image.new("L", (1, 54))
         for j in range(54):
             t = j / 53
-            a = clamp(self.fog * 1.18) * clamp(1.6 * self.fog - 0.36 + math.sin(t * math.pi) * 0.63)
+            a = clamp(strength * 1.18) * clamp(1.6 * strength - 0.36 + math.sin(t * math.pi) * 0.63)
             # Retain storm structure in the upper sky when only the
             # horizon, middle and foreground are hidden.
             a *= 1 - 0.78 * self.p["sky_variation"] * clamp((0.5 - t) / 0.28)
             opacity.putpixel((0, j), round(255 * a))
-        self.im.paste(
-            fog.resize(self.im.size, R.BICUBIC), (0, 0), opacity.resize(self.im.size, R.BILINEAR)
+        canvas.paste(
+            fog.resize(canvas.size, R.BICUBIC), (0, 0), opacity.resize(canvas.size, R.BILINEAR)
         )
         # Restore only the part of the foreground pine drawn by the final
         # four branch passes, scaled by detail in that area of the frame.
         if self.pine_patch:
             before, after = self.pine_patch
             mask = ImageChops.difference(before, after).convert("L")
-            amount = self.p["pine_detail"] * self.fog
+            amount = self.p["pine_detail"] * strength
             mask = mask.point(lambda a: amount * min(196, 6 * a))
-            self.im.paste(after, scaled(0, T + 835), mask)
+            canvas.paste(after, scaled(0, T + 835), mask)
 
     def reflected_glow(self):
         """Warm and cool light pools according to bright patches in the valley."""
